@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Papan Gambar Stream</title>
+<style>
+:root{--bg:#eef0f7;--card:#fff;--ink:#1d1b33;--acc:#6441c8;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#17152a;--card:#24213d;--ink:#eeeaff;--acc:#a68cff}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--acc);border-radius:8px;padding:10px;margin:4px 0;max-width:100%}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+figure{margin:0;background:var(--card);padding:8px;border-radius:8px;border:3px solid transparent}
+figure.on{border-color:var(--acc)}
+figure img{width:100%;height:100px;object-fit:contain}
+[hidden]{display:none!important}
+#layar{position:fixed;max-height:100vh}
+body.obs{background:transparent;overflow:hidden}
+</style>
+<body>
+<img id="layar" alt="" hidden>
+<main id="app">
+  <h1>Papan gambar</h1>
+  <p id="pesan" role="status"></p>
+  <div id="masuk">
+    <input id="email" type="email" placeholder="Email">
+    <input id="sandi" type="password" placeholder="Kata sandi">
+    <button id="login">Masuk</button>
+  </div>
+  <div id="panel" hidden>
+    <label>Unggah gambar <input id="file" type="file" accept="image/*"></label><br>
+    <label>Posisi <select id="pos">
+      <option value="c">Tengah</option><option value="tl">Kiri atas</option><option value="tr">Kanan atas</option>
+      <option value="bl">Kiri bawah</option><option value="br">Kanan bawah</option></select></label>
+    <label>Lebar <input id="lebar" type="range" min="5" max="100" value="30"></label><br>
+    <button id="sembunyi">Sembunyikan dari stream</button>
+    <div id="grid"></div>
+  </div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// ISI DUA BARIS INI
+const URL_PROYEK = "https://XXXX.supabase.co";
+const KUNCI_PUBLIK = "ISI_KUNCI_ANON";
+
+const $ = id => document.getElementById(id);
+const db = supabase.createClient(URL_PROYEK, KUNCI_PUBLIK);
+const wadah = () => db.storage.from('gambar');
+let state = {url:'', pos:'c', lebar:30};
+const cek = r => { if (r.error) { $('pesan').textContent = 'Gagal: ' + r.error.message; throw r.error; } return r.data; };
+
+async function ambil(){ return cek(await db.from('tampil').select('*').eq('id',1).single()); }
+
+async function obs(){
+  document.body.className = 'obs'; $('app').hidden = true;
+  const img = $('layar');
+  const peta = {c:{top:'50%',left:'50%',transform:'translate(-50%,-50%)'},tl:{top:0,left:0},tr:{top:0,right:0},bl:{bottom:0,left:0},br:{bottom:0,right:0}};
+  async function perbarui(){
+    try{
+      const s = await ambil();
+      img.hidden = !s.url;
+      if (s.url && img.getAttribute('src') !== s.url) img.src = s.url;
+      img.style.cssText = 'width:' + s.lebar + 'vw;object-fit:contain';
+      Object.assign(img.style, peta[s.pos]);
+    }catch(e){}
+    setTimeout(perbarui, 2000);
+  }
+  perbarui();
+}
+
+async function simpan(baru){
+  Object.assign(state, baru);
+  cek(await db.from('tampil').update(state).eq('id',1).select().single());
+  $('pesan').textContent = 'Tersimpan';
+  tandai();
+}
+const tandai = () => document.querySelectorAll('figure').forEach(f => f.classList.toggle('on', f.dataset.url === state.url));
+
+async function daftar(){
+  const files = cek(await wadah().list('', {limit:100, sortBy:{column:'created_at',order:'desc'}}));
+  $('grid').replaceChildren(...files.filter(f => f.id).map(f => {
+    const url = wadah().getPublicUrl(f.name).data.publicUrl;
+    const fig = document.createElement('figure'); fig.dataset.url = url;
+    const img = new Image(); img.src = url; img.alt = f.name;
+    const pakai = document.createElement('button'); pakai.textContent = 'Tampilkan';
+    pakai.onclick = () => simpan({url});
+    const hapus = document.createElement('button'); hapus.textContent = 'Hapus';
+    hapus.onclick = async () => {
+      if (!confirm('Hapus gambar ini?')) return;
+      cek(await wadah().remove([f.name]));
+      if (state.url === url) await simpan({url:''});
+      daftar();
+    };
+    fig.append(img, pakai, hapus);
+    return fig;
+  }));
+  tandai();
+}
+
+async function panel(){
+  $('masuk').hidden = true; $('panel').hidden = false;
+  state = await ambil();
+  $('pos').value = state.pos; $('lebar').value = state.lebar;
+  daftar();
+}
+
+$('login').onclick = async () => {
+  cek(await db.auth.signInWithPassword({email:$('email').value, password:$('sandi').value}));
+  $('pesan').textContent = ''; panel();
+};
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('pesan').textContent = 'Mengunggah…';
+  cek(await wadah().upload(Date.now() + '-' + f.name.replace(/[^\w.-]/g,'_'), f));
+  $('pesan').textContent = 'Terunggah'; e.target.value = ''; daftar();
+};
+$('pos').onchange = e => simpan({pos:e.target.value});
+$('lebar').onchange = e => simpan({lebar:+e.target.value});
+$('sembunyi').onclick = () => simpan({url:''});
+
+if (new URLSearchParams(location.search).has('obs')) obs();
+else db.auth.getSession().then(({data}) => { if (data.session) panel(); });
+</script>
+</body>
+</html>
